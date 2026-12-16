@@ -1,10 +1,17 @@
 # Node
+node_modules/
 inventory-service/node_modules/
+reservation-service/node_modules/
 functional-tests/node_modules/
 functional-tests/playwright-report/
 functional-tests/test-results/
 functional-tests/test-result.json
 npm-debug.log*
+*.log
+.env*
+coverage/
+dist/
+build/
 
 # Java / Maven
 reservation-service/target/

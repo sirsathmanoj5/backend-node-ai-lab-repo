@@ -1,0 +1,228 @@
+openapi: 3.0.3
+info:
+  title: Breezewood Reservations — Overbooking Allowance
+  version: 0.1.0
+  description: >
+    Booking, lookup, capacity readout, and per-property overbooking percentage.
+    Capacity is enforced in reservation-service only.
+servers:
+  - url: http://localhost:8080
+
+paths:
+  /api/reservations:
+    post:
+      summary: Create a reservation if it fits under the overbooking ceiling
+      operationId: createReservation
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/BookingRequest'
+            example:
+              propertyId: BLR-001
+              roomType: DELUXE
+              rooms: 1
+              guestName: Ada Lovelace
+              checkIn: '2026-12-24'
+              checkOut: '2026-12-26'
+      responses:
+        '201':
+          description: Confirmed. Counts as booked against the ceiling.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Reservation'
+        '404':
+          description: Unknown property or room type
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorBody'
+        '409':
+          description: Request would exceed published rooms plus allowance. No reservation created.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorBody'
+              example:
+                error: 'Not enough available DELUXE rooms at BLR-001: 1 requested, 0 available'
+
+  /api/reservations/{reservationNumber}:
+    get:
+      summary: Look up a confirmed reservation
+      operationId: getReservation
+      parameters:
+        - $ref: '#/components/parameters/reservationNumber'
+      responses:
+        '200':
+          description: Existing confirmation
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Reservation'
+        '404':
+          description: No reservation with that number
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorBody'
+
+  /api/properties/{propertyId}/rooms/{roomType}/capacity:
+    get:
+      summary: Current published count, booked count, percentage, capacity, and remaining rooms
+      operationId: getCapacity
+      parameters:
+        - $ref: '#/components/parameters/propertyId'
+        - $ref: '#/components/parameters/roomType'
+      responses:
+        '200':
+          description: Read-only snapshot used to explain a booking decision
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Capacity'
+              example:
+                publishedRooms: 10
+                bookedRooms: 11
+                percentage: 20
+                capacity: 12
+                available: 1
+        '404':
+          description: Unknown property or room type
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorBody'
+
+  /api/admin/properties/{propertyId}/overbooking-percentage:
+    get:
+      summary: Read the overbooking percentage for a property (override or default 20)
+      operationId: getOverbookingPercentage
+      parameters:
+        - $ref: '#/components/parameters/propertyId'
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/OverbookingPercentage'
+    put:
+      summary: Set the overbooking percentage for a property; takes effect on the next request
+      operationId: putOverbookingPercentage
+      parameters:
+        - $ref: '#/components/parameters/propertyId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/OverbookingPercentage'
+            example:
+              percentage: 0
+      responses:
+        '200':
+          description: Override stored
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/OverbookingPercentage'
+        '400':
+          description: Percentage missing, not a number, negative, or greater than 100
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorBody'
+
+components:
+  parameters:
+    reservationNumber:
+      name: reservationNumber
+      in: path
+      required: true
+      schema:
+        type: string
+        example: BWR-100000
+    propertyId:
+      name: propertyId
+      in: path
+      required: true
+      schema:
+        type: string
+        example: BLR-001
+    roomType:
+      name: roomType
+      in: path
+      required: true
+      schema:
+        type: string
+        example: DELUXE
+
+  schemas:
+    BookingRequest:
+      type: object
+      required: [propertyId, roomType, rooms, guestName, checkIn, checkOut]
+      properties:
+        propertyId:
+          type: string
+        roomType:
+          type: string
+        rooms:
+          type: integer
+          minimum: 1
+        guestName:
+          type: string
+        checkIn:
+          type: string
+        checkOut:
+          type: string
+    Reservation:
+      type: object
+      required: [reservationNumber, propertyId, roomType, rooms, guestName, checkIn, checkOut]
+      properties:
+        reservationNumber:
+          type: string
+        propertyId:
+          type: string
+        roomType:
+          type: string
+        rooms:
+          type: integer
+        guestName:
+          type: string
+        checkIn:
+          type: string
+        checkOut:
+          type: string
+    Capacity:
+      type: object
+      required: [publishedRooms, bookedRooms, percentage, capacity, available]
+      properties:
+        publishedRooms:
+          type: integer
+        bookedRooms:
+          type: integer
+        percentage:
+          type: number
+        capacity:
+          type: integer
+          description: floor(publishedRooms * (1 + percentage / 100))
+        available:
+          type: integer
+          minimum: 0
+          description: max(0, capacity - bookedRooms)
+    OverbookingPercentage:
+      type: object
+      required: [percentage]
+      properties:
+        percentage:
+          type: number
+          minimum: 0
+          maximum: 100
+          description: Extra rooms as a percent of published. Default 20 when no override is stored.
+    ErrorBody:
+      type: object
+      required: [error]
+      properties:
+        error:
+          type: string

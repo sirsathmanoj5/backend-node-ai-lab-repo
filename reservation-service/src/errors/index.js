@@ -1,3 +1,11 @@
+class ValidationError extends Error {
+  constructor(message) {
+    super(message);
+    this.name = 'ValidationError';
+    this.status = 400;
+  }
+}
+
 class BookingRejectedError extends Error {
   constructor(message) {
     super(message);
@@ -33,6 +41,7 @@ function errorHandler(err, req, res, next) {
 }
 
 module.exports = {
+  ValidationError,
   BookingRejectedError,
   PropertyNotFoundError,
   ReservationNotFoundError,

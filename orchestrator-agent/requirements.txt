@@ -1,0 +1,7 @@
+langchain
+langchain-xai
+a2a-sdk[http-server]>=1.2.3,<2
+uvicorn
+httpx
+python-dotenv
+gradio

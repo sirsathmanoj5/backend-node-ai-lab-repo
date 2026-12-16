@@ -1,3 +1,7 @@
 {
-  "mcpServers": {}
+  "mcpServers": {
+    "reservation-agent": {
+      "url": "http://localhost:8080/mcp"
+    }
+  }
 }

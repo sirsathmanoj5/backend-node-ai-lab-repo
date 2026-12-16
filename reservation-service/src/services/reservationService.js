@@ -1,42 +1,58 @@
 const inventoryClient = require('../clients/inventoryClient');
-const { BookingRejectedError, ReservationNotFoundError } = require('../errors');
+const { BookingRejectedError, ReservationNotFoundError, ValidationError } = require('../errors');
+const { getPercentage, computeCapacity, computeAvailable } = require('./overbookingPolicy');
+const { withLock } = require('./bookingLock');
+const auditLogger = require('./bookingAuditLogger');
 
-// Mirrors ReservationService.java: in-memory reservations, a simple
-// sequence for reservation numbers, and the single place the capacity rule
-// lives.
 const reservations = new Map();
 let sequence = 100000;
 
 async function book(request) {
-  const inventory = await inventoryClient.getInventory(request.propertyId, request.roomType);
-
-  // NOTE: no overbooking allowance yet -- a request is only accepted if it
-  // fits within the published room count exactly (capacity == publishedRooms).
-  // This strict cap is the rule the lab's overbooking feature (section 4)
-  // relaxes to 120% of publishedRooms, with the NFRs from section 3 layered in.
-  const capacity = inventory.publishedRooms;
-  const available = capacity - inventory.bookedRooms;
-  if (request.rooms > available) {
-    throw new BookingRejectedError(
-      `Not enough available ${request.roomType} rooms at ${request.propertyId}: ${request.rooms} requested, ${available} available`
-    );
+  const rooms = request.rooms;
+  if (!Number.isInteger(rooms) || rooms <= 0) {
+    throw new ValidationError('rooms must be a positive integer');
   }
 
-  await inventoryClient.incrementBooked(request.propertyId, request.roomType, request.rooms);
+  return withLock(`${request.propertyId}|${request.roomType}`, async () => {
+    const inventory = await inventoryClient.getInventory(request.propertyId, request.roomType);
+    const percentage = getPercentage(request.propertyId);
+    const capacity = computeCapacity(inventory.publishedRooms, percentage);
+    const available = computeAvailable(inventory.publishedRooms, inventory.bookedRooms, percentage);
 
-  const reservationNumber = `BWR-${sequence++}`;
-  const response = {
-    reservationNumber,
-    propertyId: request.propertyId,
-    roomType: request.roomType,
-    rooms: request.rooms,
-    guestName: request.guestName,
-    checkIn: request.checkIn,
-    checkOut: request.checkOut,
-  };
+    const auditBase = {
+      propertyId: request.propertyId,
+      roomType: request.roomType,
+      publishedRooms: inventory.publishedRooms,
+      bookedRooms: inventory.bookedRooms,
+      percentage,
+      capacity,
+      requestedRooms: rooms,
+    };
 
-  reservations.set(reservationNumber, response);
-  return response;
+    if (rooms > available) {
+      auditLogger.rejected(auditBase);
+      throw new BookingRejectedError(
+        `Not enough available ${request.roomType} rooms at ${request.propertyId}: ${rooms} requested, ${available} available`
+      );
+    }
+
+    await inventoryClient.incrementBooked(request.propertyId, request.roomType, rooms);
+
+    const reservationNumber = `BWR-${sequence++}`;
+    const response = {
+      reservationNumber,
+      propertyId: request.propertyId,
+      roomType: request.roomType,
+      rooms,
+      guestName: request.guestName,
+      checkIn: request.checkIn,
+      checkOut: request.checkOut,
+    };
+
+    reservations.set(reservationNumber, response);
+    auditLogger.accepted({ ...auditBase, reservationNumber });
+    return response;
+  });
 }
 
 function find(reservationNumber) {
@@ -47,11 +63,31 @@ function find(reservationNumber) {
   return response;
 }
 
-// Test-only escape hatch so Jest can reset in-memory state between cases,
-// the same way restarting reservation-service does in the lab.
+async function getCapacity(propertyId, roomType) {
+  const inventory = await inventoryClient.getInventory(propertyId, roomType);
+  const percentage = getPercentage(propertyId);
+  const capacity = computeCapacity(inventory.publishedRooms, percentage);
+  const available = computeAvailable(inventory.publishedRooms, inventory.bookedRooms, percentage);
+  return {
+    publishedRooms: inventory.publishedRooms,
+    bookedRooms: inventory.bookedRooms,
+    percentage,
+    capacity,
+    available,
+  };
+}
+
+async function checkAvailability(propertyId, roomType, rooms) {
+  if (!Number.isInteger(rooms) || rooms <= 0) {
+    throw new ValidationError('rooms must be a positive integer');
+  }
+  const info = await getCapacity(propertyId, roomType);
+  return { canBook: rooms <= info.available, available: info.available };
+}
+
 function _reset() {
   reservations.clear();
   sequence = 100000;
 }
 
-module.exports = { book, find, _reset };
+module.exports = { book, find, getCapacity, checkAvailability, _reset };
